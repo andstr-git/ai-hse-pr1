@@ -12,17 +12,17 @@ from pathlib import Path
 FIXTURE = Path(__file__).parent / "fixtures" / "rules_pkg"
 
 
-def run_query(*args: str) -> subprocess.CompletedProcess:
+def run_query(*args: str, root: Path = FIXTURE) -> subprocess.CompletedProcess:
     process = subprocess.run(
-        [sys.executable, "-m", "repo_map.cli", *args, "--root", str(FIXTURE)],
+        [sys.executable, "-m", "repo_map.cli", *args, "--root", str(root)],
         capture_output=True,
         text=True,
     )
     return process
 
 
-def query(*args: str) -> dict:
-    process = run_query(*args)
+def query(*args: str, root: Path = FIXTURE) -> dict:
+    process = run_query(*args, root=root)
     assert process.returncode == 0, process.stderr
     return json.loads(process.stdout)
 
@@ -110,3 +110,18 @@ def test_unknown_query_fails_with_error():
     process = run_query("definition", "rules_pkg.nothing")
     assert process.returncode == 1
     assert "unknown symbol" in process.stderr
+
+
+STAR_PKG = Path(__file__).parent / "fixtures" / "star_pkg"
+
+
+def test_wildcard_import_is_indexed_without_bindings():
+    """`from .mod import *` не падает и не привязывает имён: экспорт решается
+    в рантайме (`__all__`), поэтому вызов f() в use_f — честный unresolved."""
+    result = query("definition", "star_pkg.mod.f", root=STAR_PKG)
+    assert result["symbol"] == "star_pkg.mod.f"
+
+    result = query("callees", "star_pkg.use.use_f", root=STAR_PKG)
+    assert result["results"] == []  # ложного ребра на wildcard нет
+    unresolved = {(item["expression"], item["reason"]) for item in result["unresolved"]}
+    assert ("f", "unknown name") in unresolved

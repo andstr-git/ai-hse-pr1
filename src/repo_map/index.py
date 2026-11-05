@@ -308,32 +308,39 @@ class FileIndex:
     def _record_from_import(self, node, scopes: list[Scope]) -> None:
         module_node = node.child_by_field_name("module_name")
         module_str = node_text(module_node) if module_node is not None else "."
+        scope = scopes[-1]
         for child in node.named_children:
-            if child.type == "dotted_name":
+            if child.type == "dotted_name":  # `from module import name`
                 name = node_text(child)
-                alias = name.split(".", 1)[0]
-                imp = Import(
-                    module_str, name, alias, self.rel_file, line_of(child), scopes[-1].qname
-                )
-            elif child.type == "aliased_import":
-                name = node_text(child.child_by_field_name("name"))
-                alias = node_text(child.child_by_field_name("alias"))
-                imp = Import(
-                    module_str, name, alias, self.rel_file, line_of(child), scopes[-1].qname
-                )
-            elif child.type == "wildcard_import":
                 imp = Import(
                     module_str,
-                    "*",
-                    node_text(child) or "*",
+                    name,
+                    name.split(".", 1)[0],
                     self.rel_file,
                     line_of(child),
-                    scopes[-1].qname,
+                    scope.qname,
                 )
+            elif child.type == "aliased_import":  # `from module import name as alias`
+                imp = Import(
+                    module_str,
+                    node_text(child.child_by_field_name("name")),
+                    node_text(child.child_by_field_name("alias")),
+                    self.rel_file,
+                    line_of(child),
+                    scope.qname,
+                )
+            elif child.type == "wildcard_import":  # `from module import *`
+                # статически не привязывает ни одного имени: список экспорта
+                # определяет код модуля (`__all__`, setattr) уже в рантайме.
+                # Запись сохраняется для представления, привязки не создаются.
+                self.imports.append(
+                    Import(module_str, "*", "*", self.rel_file, line_of(child), scope.qname)
+                )
+                continue
             else:
                 continue
             self.imports.append(imp)
-            scopes[-1].imports[alias] = imp
+            scope.imports[imp.alias] = imp
 
 
 class RepoIndex:
