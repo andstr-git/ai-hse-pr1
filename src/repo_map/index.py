@@ -137,10 +137,52 @@ def _target_identifiers(node) -> list[str]:
     kind = node.type
     if kind == "identifier":
         return [node_text(node)]
-    if kind in ("tuple", "tuple_pattern", "list_pattern", "pattern_list", "pattern"):
+    if kind in (
+        "tuple",
+        "tuple_pattern",
+        "list_pattern",
+        "pattern_list",
+        "pattern",
+        "as_pattern_target",
+        "list_splat_pattern",
+        "dictionary_splat_pattern",
+    ):
         names: list[str] = []
         for child in node.named_children:
             names.extend(_target_identifiers(child))
+        return names
+    return []
+
+
+PATTERN_CONTAINERS = frozenset(
+    {
+        "case_pattern",
+        "list_pattern",
+        "tuple_pattern",
+        "pattern_list",
+        "dictionary_pattern",
+        "splat_pattern",
+    }
+)
+
+
+def _pattern_captures(node) -> list[str]:
+    """Names bound by a `match` case pattern: captures only.
+
+    A bare capture is a `dotted_name` with one part; multi-part dotted names
+    are attribute checks (`case Status.OK:`), patterns like `case Point(x=0)`
+    bind nothing on their own.
+    """
+    kind = node.type
+    if kind == "identifier":
+        return [node_text(node)]
+    if kind == "dotted_name":
+        parts = node.named_children
+        return [node_text(parts[0])] if len(parts) == 1 else []
+    if kind in PATTERN_CONTAINERS:
+        names: list[str] = []
+        for child in node.named_children:
+            names.extend(_pattern_captures(child))
         return names
     return []
 
@@ -181,6 +223,9 @@ class FileIndex:
                 self.others.append(
                     RawCall(node_text(applied), self.rel_file, line_of(node), scopes[-1])
                 )
+            else:
+                # calls inside `@factory(arg)` also belong to the enclosing scope
+                self._walk_children(node, scopes, parent)
             return
         if kind in ("function_definition", "class_definition"):
             self._define(node, scopes, parent)
@@ -286,7 +331,17 @@ class FileIndex:
         ):
             left = node.child_by_field_name("left") or node.child_by_field_name("name")
         elif kind in ("with_item", "except_clause"):
-            left = node.child_by_field_name("alias") or node.child_by_field_name("name")
+            pattern = node.child_by_field_name("value")
+            if pattern is not None and pattern.type == "as_pattern":
+                left = pattern.child_by_field_name("alias")
+            else:
+                left = None
+        elif kind == "case_clause":
+            for child in node.named_children:
+                if child.type == "case_pattern":
+                    for ident in _pattern_captures(child):
+                        scopes[-1].shadows.setdefault(ident, "local variable")
+            return
         else:
             return
         if left is None:
