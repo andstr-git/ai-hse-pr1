@@ -1,0 +1,16 @@
+schema: spec-driven
+context: |
+  Repo Map is a Python CLI with a static index built with Tree-sitter.
+  Impact reports compare two Git revisions and use the existing call graph.
+  JSON and the local HTML report use the same graph.
+  Project documentation, OpenSpec artifacts and specs are written in Russian.
+rules:
+  proposal:
+    - Пиши текст артефакта на русском языке.
+  specs:
+    - Пиши текст требований и сценариев на русском языке.
+    - Сохраняй английские ключевые слова WHEN, THEN, SHALL, MUST и заголовки разделов спеки.
+  design:
+    - Пиши текст артефакта на русском языке.
+  tasks:
+    - Пиши текст задач на русском языке.
