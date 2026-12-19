@@ -18,6 +18,8 @@ class Symbol:
     file: str  # path relative to the parent of --root: fastapi/applications.py
     line: int  # 1-based
     is_async: bool = False
+    start_line: int = 0  # first line of the definition, including decorators
+    end_line: int = 0  # last line of the definition node
 
 
 @dataclass(frozen=True)

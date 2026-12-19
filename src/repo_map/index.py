@@ -154,7 +154,10 @@ class FileIndex:
         self.rel_file = relative_file(root, path)
         self.module = module_name(root, path)
         self.is_init = path.name == "__init__.py"
-        module_symbol = Symbol(self.module, "module", self.rel_file, 1, False)
+        root_node = parse_file(path).root_node
+        module_symbol = Symbol(
+            self.module, "module", self.rel_file, 1, False, 1, root_node.end_point.row + 1
+        )
         self.symbols: list[Symbol] = [module_symbol]
         self.defs: dict[str, list[Symbol]] = {self.module: [module_symbol]}
         self.module_scope = Scope(self.module, "module", None)
@@ -163,15 +166,17 @@ class FileIndex:
         self.imports: list[Import] = []
         self.call_sites: list[CallSite] = []  # filled once the package is indexed
         self.other_sites: list[CallSite] = []
-        self._walk(parse_file(path).root_node, [self.module_scope])
+        self._walk(root_node, [self.module_scope])
 
     # --- traversal --------------------------------------------------------
     def _walk(self, node, scopes: list[Scope], parent=None) -> None:
         kind = node.type
         if kind == "decorated_definition":
+            decorators = [child for child in node.named_children if child.type == "decorator"]
+            start_line = line_of(decorators[0]) if decorators else None
             for child in node.named_children:
                 if child.type in ("function_definition", "class_definition"):
-                    self._define(child, scopes, parent)
+                    self._define(child, scopes, parent, start_line)
                 else:  # decorators are evaluated in the enclosing scope
                     self._walk(child, scopes, parent)
             return
@@ -207,7 +212,7 @@ class FileIndex:
         for child in node.named_children:
             self._walk(child, scopes, parent)
 
-    def _define(self, node, scopes: list[Scope], parent) -> None:
+    def _define(self, node, scopes: list[Scope], parent, start_line: int | None = None) -> None:
         outer = scopes[-1]
         name = node_text(node.child_by_field_name("name"))
         qname = f"{outer.qname}.{name}"
@@ -219,7 +224,10 @@ class FileIndex:
             kind = "method" if outer.kind == "class" else "function"
             is_async = any(child.type == "async" for child in node.children[:3])
 
-        symbol = Symbol(qname, kind, self.rel_file, line_of(node), is_async)
+        line = line_of(node)
+        symbol = Symbol(
+            qname, kind, self.rel_file, line, is_async, start_line or line, node.end_point.row + 1
+        )
         self.symbols.append(symbol)
         self.defs.setdefault(qname, []).append(symbol)
         outer.defs.setdefault(name, qname)
@@ -359,6 +367,19 @@ class RepoIndex:
     @classmethod
     def build(cls, root: Path) -> "RepoIndex":
         return cls(root)
+
+    def enclosing_symbol(self, file: str, line: int) -> Symbol | None:
+        """Innermost definition span containing `line` of `file`, module as fallback."""
+        file_index = self.files.get(file)
+        if file_index is None:
+            return None
+        containing = [s for s in file_index.symbols if s.start_line <= line <= s.end_line]
+        if not containing:
+            return None
+        return min(
+            containing,
+            key=lambda s: (s.end_line - s.start_line, s.kind == "module"),
+        )
 
     def all_call_sites(self) -> list[CallSite]:
         return [site for fi in self.files.values() for site in fi.call_sites]

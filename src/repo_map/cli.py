@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from repo_map import impact
 from repo_map.index import RepoIndex
 from repo_map.model import Reference, Symbol
 
@@ -141,12 +142,32 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("target")
     command.set_defaults(run=run_path)
 
+    command = commands.add_parser(
+        "impact", parents=[common], help="changed definitions between two Git revisions and callers"
+    )
+    command.add_argument("--base", required=True, help="base commit, tag, branch or hash")
+    command.add_argument("--head", required=True, help="head commit, tag, branch or hash")
+    command.add_argument("--html", type=Path, help="write the local HTML report to this path")
+
     return parser
+
+
+def run_impact(args: argparse.Namespace) -> int:
+    try:
+        result = impact.run_impact(args.root, args.base, args.head, args.html)
+    except impact.ImpactError as error:
+        print(f"repo-map: {error}", file=sys.stderr)
+        return error.code
+    json.dump(result, sys.stdout, indent=2)
+    print()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "impact":
+        return run_impact(args)
     if not args.root.is_dir():
         parser.error(f"--root is not a directory: {args.root}")
 
