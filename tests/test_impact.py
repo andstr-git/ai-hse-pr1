@@ -237,6 +237,112 @@ def test_removed_definition_is_not_reported_in_part_one(capsys, revisions):
     assert node_by_name(data, "uses_removed")["change"] == "modified"
 
 
+def test_removed_definition_uses_base_revision_and_base_caller(capsys, revisions, tmp_path):
+    package, base, head = revisions
+    html_path = tmp_path / "removed.html"
+    data = impact_json(capsys, package, base, head, "--html", str(html_path))
+    base_lines = BASE.splitlines()
+    removed_line = base_lines.index("def removed():") + 1
+    caller_line = base_lines.index("def uses_removed():") + 1
+
+    removed_nodes = [n for n in data["nodes"] if n["qualified_name"] == "pkg.tools.removed"]
+    assert removed_nodes, "removed definition from BASE is missing"
+    removed = removed_nodes[0]
+    assert (removed["change"], removed["revision"], removed["kind"], removed["depth"]) == (
+        "removed",
+        "base",
+        "function",
+        0,
+    )
+    assert removed["file"] == "pkg/tools.py"
+    assert removed["line"] == removed_line
+    assert removed["snippet"] == {"line": removed_line, "text": "def removed():"}
+
+    callers = [
+        n
+        for n in data["nodes"]
+        if n["qualified_name"] == "pkg.tools.uses_removed" and n["revision"] == "base"
+    ]
+    assert len(callers) == 1
+    caller = callers[0]
+    assert (caller["change"], caller["depth"], caller["file"]) == ("context", 1, "pkg/tools.py")
+    assert caller["line"] == caller_line
+    assert caller["snippet"] == {"line": caller_line, "text": "def uses_removed():"}
+    assert {"from": caller["id"], "to": removed["id"]} in data["edges"]
+
+    head_caller = node_by_name(data, "uses_removed")
+    assert (head_caller["change"], head_caller["depth"]) == ("modified", 0)
+    assert all(
+        not (edge["from"] == head_caller["id"] and edge["to"] == removed["id"])
+        for edge in data["edges"]
+    )
+
+    markup = html_path.read_text(encoding="utf-8")
+    embedded = json.loads(
+        markup.split('<script id="impact-data" type="application/json">', 1)[1].split(
+            "</script>", 1
+        )[0]
+    )
+    embedded_nodes = {(n["qualified_name"], n["revision"]): n for n in embedded["nodes"]}
+    embedded_removed = embedded_nodes[("pkg.tools.removed", "base")]
+    assert embedded_removed["context"] == [
+        {"line": number, "text": base_lines[number - 1]}
+        for number in range(max(1, removed_line - 6), min(len(base_lines), removed_line + 6) + 1)
+    ]
+    embedded_caller = embedded_nodes[("pkg.tools.uses_removed", "base")]
+    assert [line["text"] for line in embedded_caller["source"]] == [
+        "def uses_removed():",
+        "    return removed()",
+    ]
+    assert embedded_caller["call_lines"] == [caller_line + 1]
+
+
+def test_renamed_and_duplicate_removed_definitions(capsys, tmp_path):
+    git(tmp_path, "init", "--quiet")
+    git(tmp_path, "config", "user.name", "Impact Tests")
+    git(tmp_path, "config", "user.email", "impact@example.invalid")
+    git(tmp_path, "config", "core.autocrlf", "false")
+    git(tmp_path, "config", "core.hooksPath", str(tmp_path / ".unused-hooks"))
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    base_source = (
+        "def old_name():\n"
+        "    return 1\n"
+        "\n"
+        "if True:\n"
+        "    def dup():\n"
+        '        return "first"\n'
+        "else:\n"
+        "    def dup():\n"
+        '        return "second"\n'
+    )
+    (package / "tools.py").write_text(base_source, encoding="utf-8")
+    git(tmp_path, "add", "pkg")
+    git(tmp_path, "commit", "--quiet", "--no-gpg-sign", "-m", "Base")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    (package / "tools.py").write_text("def new_name():\n    return 1\n", encoding="utf-8")
+    git(tmp_path, "add", "pkg")
+    git(tmp_path, "commit", "--quiet", "--no-gpg-sign", "-m", "Head")
+    head = git(tmp_path, "rev-parse", "HEAD")
+
+    data = impact_json(capsys, package, base, head)
+    old = [n for n in data["nodes"] if n["qualified_name"] == "pkg.tools.old_name"]
+    assert len(old) == 1
+    assert (old[0]["change"], old[0]["revision"], old[0]["depth"]) == ("removed", "base", 0)
+    assert old[0]["snippet"] == {"line": 1, "text": "def old_name():"}
+
+    new = node_by_name(data, "new_name")
+    assert (new["change"], new["revision"], new["depth"]) == ("added", "head", 0)
+
+    dups = [n for n in data["nodes"] if n["qualified_name"] == "pkg.tools.dup"]
+    assert len(dups) == 2
+    assert {(n["change"], n["revision"], n["depth"]) for n in dups} == {("removed", "base", 0)}
+    assert {n["line"] for n in dups} == {5, 8}
+    assert all(n["snippet"] == {"line": n["line"], "text": "    def dup():"} for n in dups)
+    assert len({n["id"] for n in dups}) == 2
+
+
 def test_empty_diff_and_package_absent_from_checkout(capsys, revisions):
     package, base, head = revisions
     assert not package.exists()
