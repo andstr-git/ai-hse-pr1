@@ -64,6 +64,17 @@ uv run repo-map impact --root ../fastapi/fastapi \
   --html impact-pr16739.html
 ```
 
+
+### Скриншоты HTML, сгенерированных инструментом:
+
+<img width="1252" height="567" alt="изображение" src="https://github.com/user-attachments/assets/9249abff-749b-4858-8a80-5565ecd865c2" />
+
+<img width="1252" height="922" alt="изображение" src="https://github.com/user-attachments/assets/9c56f889-675b-4fc8-8fc8-9da12aca4150" />
+
+<img width="1245" height="883" alt="изображение" src="https://github.com/user-attachments/assets/c813f2e0-b2cc-4c93-93be-49ea27ea3642" />
+
+
+
 ### Кейс для защиты: PR #16739
 
 [PR #16739](https://github.com/fastapi/fastapi/pull/16739) — «Fix async yield dependency cleanup on cancellation».
