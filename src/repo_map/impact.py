@@ -179,9 +179,15 @@ def build_impact(root: Path, base_revision: str, head_revision: str) -> ImpactRe
             new_touched.add(key)
 
     nodes: list[ImpactNode] = []
-    occ_by_qname: dict[str, list[tuple[Key, Symbol]]] = {}
-    for key, symbol in head_occ.items():
-        occ_by_qname.setdefault(symbol.qualified_name, []).append((key, symbol))
+    by_revision_qname: dict[str, dict[str, list[ImpactNode]]] = {"base": {}, "head": {}}
+    occ_by_qname: dict[str, dict[str, list[tuple[Key, Symbol]]]] = {"base": {}, "head": {}}
+    for revision, occurrences in (("base", base_occ), ("head", head_occ)):
+        for key, symbol in occurrences.items():
+            occ_by_qname[revision].setdefault(symbol.qualified_name, []).append((key, symbol))
+
+    def add_node(node: ImpactNode) -> None:
+        nodes.append(node)
+        by_revision_qname[node.revision].setdefault(node.qualified_name, []).append(node)
 
     for key, symbol in head_occ.items():
         file, kind, qualified_name, _ = key
@@ -195,7 +201,7 @@ def build_impact(root: Path, base_revision: str, head_revision: str) -> ImpactRe
             change = "added"
         node_lines = sorted(added_lines.get(key, []))
         snippet_line = node_lines[0] if node_lines else symbol.line
-        nodes.append(
+        add_node(
             ImpactNode(
                 id=f"head:{file}:{symbol.line}:{qualified_name}",
                 qualified_name=qualified_name,
@@ -212,58 +218,74 @@ def build_impact(root: Path, base_revision: str, head_revision: str) -> ImpactRe
             )
         )
 
-    by_qname: dict[str, list[ImpactNode]] = {}
-    for node in nodes:
-        by_qname.setdefault(node.qualified_name, []).append(node)
-    included = set(by_qname)
-    layer = set(by_qname)
-    graph = head_index.graph.graph
-
-    def context_node(qname: str, depth: int) -> ImpactNode | None:
-        candidates = occ_by_qname.get(qname)
-        if not candidates:
-            return None
-        key, symbol = min(candidates, key=lambda item: (item[1].file, item[1].line))
-        file = key[0]
-        return ImpactNode(
-            id=f"head:{file}:{symbol.line}:{qname}",
-            qualified_name=qname,
-            kind=symbol.kind,
-            change="context",
-            revision="head",
-            file=file,
-            line=symbol.line,
-            depth=depth,
-            snippet_line=symbol.line,
-            snippet_text=head.line(file, symbol.line),
-            start_line=symbol.start_line,
-            end_line=symbol.end_line,
+    for key, symbol in base_occ.items():
+        file, kind, qualified_name, _ = key
+        if key in head_occ or (key not in old_touched and file not in changes.removed_files):
+            continue
+        add_node(
+            ImpactNode(
+                id=f"base:{file}:{symbol.line}:{qualified_name}",
+                qualified_name=qualified_name,
+                kind=kind,
+                change="removed",
+                revision="base",
+                file=file,
+                line=symbol.line,
+                depth=0,
+                snippet_line=symbol.line,
+                snippet_text=base.line(file, symbol.line),
+                start_line=symbol.start_line,
+                end_line=symbol.end_line,
+            )
         )
 
-    for depth in (1, 2):
-        next_layer: set[str] = set()
-        for qname in layer:
-            if qname not in graph:
-                continue
-            for caller in graph.predecessors(qname):
-                if caller not in included:
-                    next_layer.add(caller)
-        created: set[str] = set()
-        for qname in next_layer:
-            node = context_node(qname, depth)
-            if node is None:
-                continue
-            nodes.append(node)
-            by_qname.setdefault(qname, []).append(node)
-            created.add(qname)
-        included |= created
-        layer = created
+    for revision, source in (("base", base), ("head", head)):
+        mapping = by_revision_qname[revision]
+        included = set(mapping)
+        layer = set(included)
+        graph = source.index.graph.graph
+        for depth in (1, 2):
+            next_layer: set[str] = set()
+            for qname in layer:
+                if qname not in graph:
+                    continue
+                for caller in graph.predecessors(qname):
+                    if caller not in included:
+                        next_layer.add(caller)
+            created: set[str] = set()
+            for qname in sorted(next_layer):
+                candidates = occ_by_qname[revision].get(qname)
+                if not candidates:
+                    continue
+                key, symbol = min(candidates, key=lambda item: (item[1].file, item[1].line))
+                file = key[0]
+                add_node(
+                    ImpactNode(
+                        id=f"{revision}:{file}:{symbol.line}:{qname}",
+                        qualified_name=qname,
+                        kind=symbol.kind,
+                        change="context",
+                        revision=revision,
+                        file=file,
+                        line=symbol.line,
+                        depth=depth,
+                        snippet_line=symbol.line,
+                        snippet_text=source.line(file, symbol.line),
+                        start_line=symbol.start_line,
+                        end_line=symbol.end_line,
+                    )
+                )
+                created.add(qname)
+            included |= created
+            layer = created
 
     edges: set[tuple[str, str]] = set()
-    for caller, callee in graph.edges():
-        for source in by_qname.get(caller, []):
-            for target in by_qname.get(callee, []):
-                edges.add((source.id, target.id))
+    for revision, source in (("base", base), ("head", head)):
+        mapping = by_revision_qname[revision]
+        for caller, callee in source.index.graph.graph.edges():
+            for node_from in mapping.get(caller, []):
+                for node_to in mapping.get(callee, []):
+                    edges.add((node_from.id, node_to.id))
 
     nodes.sort(key=lambda n: (n.depth, n.revision, n.file, n.line, n.qualified_name, n.id))
     edge_list = [{"from": source, "to": target} for source, target in sorted(edges)]

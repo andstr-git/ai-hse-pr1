@@ -6,7 +6,12 @@ from repo_map.impact import ImpactReport
 
 CONTEXT_LINES = 6
 
-_STATUS_LABELS = {"added": "добавлено", "modified": "изменено", "context": "вызывающий"}
+_STATUS_LABELS = {
+    "added": "добавлено",
+    "modified": "изменено",
+    "removed": "удалено",
+    "context": "вызывающий",
+}
 
 _TEMPLATE = """<!doctype html>
 <html lang="ru">
@@ -40,6 +45,7 @@ _TEMPLATE = """<!doctype html>
             font-weight: 600; margin-right: 6px; }}
   .badge.added {{ background: #1a7f37; color: #fff; }}
   .badge.modified {{ background: #bc4c00; color: #fff; }}
+  .badge.removed {{ background: #cf222e; color: #fff; }}
   .badge.context {{ background: #57606a; color: #fff; }}
   .badge.rev {{ background: #eaeef2; color: #24292f; }}
   .badge.rev-head {{ background: #ddf4ff; color: #0969da; }}
@@ -170,6 +176,11 @@ _TEMPLATE = """<!doctype html>
     }});
   }}
 
+  function revLabel(n) {{
+    var commit = n.revision === "base" ? data.base : data.head;
+    return n.revision.toUpperCase() + " " + commit;
+  }}
+
   function renderDetails() {{
     var panel = document.getElementById("details");
     panel.replaceChildren();
@@ -178,11 +189,12 @@ _TEMPLATE = """<!doctype html>
       panel.appendChild(el("p", "Выберите узел на карте."));
       return;
     }}
+    var label = revLabel(n);
     panel.appendChild(el("h2", n.qualified_name, "qname"));
     var fields = [
       ["Статус", labels[n.change] || n.change],
       ["Вид", n.kind],
-      ["Ревизия", n.revision.toUpperCase()],
+      ["Ревизия", label],
       ["Файл", n.file],
       ["Строка определения", String(n.line)]
     ];
@@ -198,11 +210,15 @@ _TEMPLATE = """<!doctype html>
     }} else {{
       snippetNote += " (совпадает со строкой определения)";
     }}
+    snippetNote += " · " + label;
     panel.appendChild(el("div", snippetNote, "field"));
+    var lines = n.source || n.context || [];
+    var blockName = n.source ? "Полный исходник" : "Окружающий контекст";
+    panel.appendChild(el("div", blockName + ": " + label, "field fragment-rev"));
     var pre = el("pre");
     var seen = false;
     var callLines = n.call_lines || [];
-    (n.source || n.context || []).forEach(function (item) {{
+    lines.forEach(function (item) {{
       var cls = "code-line";
       if (item.line === n.snippet.line) cls += " hit";
       if (callLines.indexOf(item.line) !== -1) cls += " call";
@@ -250,10 +266,11 @@ def _payload(report: ImpactReport) -> str:
         callee = node_by_id[edge["to"]]
         if callee.depth < caller.depth:
             higher_targets.setdefault(caller.id, set()).add(callee.qualified_name)
-    sites: dict[tuple[str, str], set[int]] = {}
-    for site in report.head.index.all_call_sites():
-        if site.resolution == "internal" and site.target:
-            sites.setdefault((site.scope, site.target), set()).add(site.line)
+    sites: dict[tuple[str, str, str], set[int]] = {}
+    for revision_name, revision in (("base", report.base), ("head", report.head)):
+        for site in revision.index.all_call_sites():
+            if site.resolution == "internal" and site.target:
+                sites.setdefault((revision_name, site.scope, site.target), set()).add(site.line)
     nodes = []
     for node in report.nodes:
         revision = revisions[node.revision]
@@ -271,7 +288,7 @@ def _payload(report: ImpactReport) -> str:
             {
                 line
                 for target in higher_targets.get(node.id, ())
-                for line in sites.get((node.qualified_name, target), ())
+                for line in sites.get((node.revision, node.qualified_name, target), ())
             }
         )
         if call_lines:

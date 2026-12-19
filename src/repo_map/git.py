@@ -99,6 +99,7 @@ class PackageDiff:
     old: dict[str, set[int]] = field(default_factory=dict)
     new: dict[str, set[int]] = field(default_factory=dict)
     added_files: set[str] = field(default_factory=set)
+    removed_files: set[str] = field(default_factory=set)
 
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -168,6 +169,10 @@ def diff_changes(repo_root: Path, base: str, head: str, root_rel: str) -> Packag
     )
     records = raw_statuses.rstrip("\0").split("\0") if raw_statuses else []
     for status, path in zip(records[0::2], records[1::2], strict=True):
-        if status == "A" and _is_report_file(root_rel, path):
+        if not _is_report_file(root_rel, path):
+            continue
+        if status == "A":
             changes.added_files.add(path)
+        elif status == "D":
+            changes.removed_files.add(path)
     return changes

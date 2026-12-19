@@ -209,8 +209,8 @@ def test_changed_definitions_and_callers(capsys, revisions):
     assert {"from": indirect["id"], "to": direct["id"]} in data["edges"]
     assert {"from": reach["id"], "to": direct["id"]} in data["edges"]
     assert (changed["id"], changed["id"]) not in edge_pairs
-    assert all(node["revision"] == "head" for node in data["nodes"])
-    assert all(node["change"] != "removed" for node in data["nodes"])
+    assert {node["revision"] for node in data["nodes"]} == {"base", "head"}
+    assert all(node["change"] != "removed" for node in data["nodes"] if node["revision"] == "head")
     assert all(node["id"] for node in data["nodes"])
 
 
@@ -227,14 +227,6 @@ def test_duplicate_definition_and_determinism(capsys, revisions):
     assert {"from": caller["id"], "to": helper["id"]} in first["edges"]
     ids = [node["id"] for node in first["nodes"]]
     assert len(ids) == len(set(ids))
-
-
-def test_removed_definition_is_not_reported_in_part_one(capsys, revisions):
-    package, base, head = revisions
-    data = impact_json(capsys, package, base, head)
-    assert all(n["qualified_name"] != "pkg.tools.removed" for n in data["nodes"])
-    assert all(n["change"] != "removed" for n in data["nodes"])
-    assert node_by_name(data, "uses_removed")["change"] == "modified"
 
 
 def test_removed_definition_uses_base_revision_and_base_caller(capsys, revisions, tmp_path):
@@ -295,6 +287,7 @@ def test_removed_definition_uses_base_revision_and_base_caller(capsys, revisions
         "    return removed()",
     ]
     assert embedded_caller["call_lines"] == [caller_line + 1]
+    assert "удалено" in markup
 
 
 def test_renamed_and_duplicate_removed_definitions(capsys, tmp_path):
