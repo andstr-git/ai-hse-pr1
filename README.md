@@ -45,25 +45,24 @@ uv run repo-map path fastapi.applications.FastAPI.openapi fastapi.openapi.utils.
 Команды запускаются из корня репозитория при наличии клона FastAPI в `../fastapi`:
 
 ```bash
-# Публичная проверка 1: PR #14463 (изменённые определения и вызывающие)
+# PR #14463 (исправление генерации схемы OpenAPI измененем определений и вызывающих)
 uv run repo-map impact --root ../fastapi/fastapi \
   --base 6ab68c62b86c5d222659a37cb2abbd4a52136a94 \
   --head 08dad5c69fbeac83616226b4d56b6c79b8683767 \
   --html impact.html
 
-# Публичная проверка 2: PR #16076 (удалённые определения и вызывающие из BASE)
+# PR #16076 (удаление определения функции get_flat_dependant и её вызывающих из BASE)
 uv run repo-map impact --root ../fastapi/fastapi \
   --base 87095aa581bdd0439c68ac0ec8744f1cb6e0b8df \
   --head 7bcb78d10d818b05791a34b41d6e84f0e8871013 \
   --html impact-removed.html
 
-# Кейс для защиты: PR #16739
+# PR #16739 (кейс для защиты с исправлением очистки зависимостей оператора yield)
 uv run repo-map impact --root ../fastapi/fastapi \
   --base 7030191986461b9e5192d29489a05f15f7f79707 \
   --head 5f4f9c197654e22c39456bd9c3928069d54c0c41 \
   --html impact-pr16739.html
 ```
-
 
 ### Скриншоты HTML, сгенерированных инструментом:
 
@@ -74,13 +73,12 @@ uv run repo-map impact --root ../fastapi/fastapi \
 <img width="1245" height="883" alt="изображение" src="https://github.com/user-attachments/assets/c813f2e0-b2cc-4c93-93be-49ea27ea3642" />
 
 
-
 ### Кейс для защиты: PR #16739
 
 [PR #16739](https://github.com/fastapi/fastapi/pull/16739) — «Fix async yield dependency cleanup on cancellation».
 
-- `BASE`: `7030191986461b9e5192d29489a05f15f7f79707`
-- `HEAD`: `5f4f9c197654e22c39456bd9c3928069d54c0c41`
+- BASE: `7030191986461b9e5192d29489a05f15f7f79707`
+- HEAD: `5f4f9c197654e22c39456bd9c3928069d54c0c41`
 - Diff затрагивает функции в двух `.py`-файлах пакета `fastapi/`: добавляет `fastapi.concurrency._asynccontextmanager_with_shielded_exit` и меняет `fastapi.dependencies.utils._solve_generator` и `fastapi.dependencies.utils.solve_dependencies`.
 - Карта находит вызовы изменённого `solve_dependencies` за пределами diff: `fastapi.routing.get_request_handler.app` и `fastapi.routing.get_websocket_app.app` на глубине 1, а также цепочку `fastapi.routing._FrontendRouteGroup.handle` → `fastapi.routing._FrontendRouteGroup._solve_dependencies` → `solve_dependencies` на глубине 2.
 
